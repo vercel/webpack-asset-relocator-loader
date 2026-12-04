@@ -27,6 +27,7 @@ acorn = acorn.Parser.extend(
 );
 
 const extensions = ['.js', '.json', '.node'];
+const etcdSchemaSuffix = path.sep + path.join('node_modules', 'etcd3', 'proto', 'rpc.proto');
 const { UNKNOWN, FUNCTION, WILDCARD, wildcardRegEx } = evaluate;
 
 function isIdentifierRead(node, parent) {
@@ -1291,6 +1292,9 @@ module.exports = async function (content, map) {
       const stats = statSync(basePath);
       if (wildcardIndex !== -1 && stats.isFile())
         return;
+      // etcd3's entry schema imports sibling .proto files at runtime.
+      if (stats.isFile() && assetPath.endsWith(etcdSchemaSuffix))
+        return emitEtcdSchema;
       if (stats.isFile())
         return emitAsset;
       if (stats.isDirectory())
@@ -1299,6 +1303,12 @@ module.exports = async function (content, map) {
     catch (e) {
       return;
     }
+  }
+
+  function emitEtcdSchema (assetPath) {
+    const directory = emitAssetDirectory(path.dirname(assetPath));
+    if (directory)
+      return directory + ' + "/rpc.proto"';
   }
 
   function resolveAbsolutePathOrUrl (value) {
