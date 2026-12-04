@@ -12,7 +12,8 @@ function isTypeScriptHelper (statement) {
   return statement.declarations.every(({ id, init }) =>
     id.type === 'Identifier' && id.name.startsWith('__') &&
     init && init.type === 'LogicalExpression' && init.operator === '||' &&
-    init.right.type === 'FunctionExpression' &&
+    (init.right.type === 'FunctionExpression' || init.right.type === 'CallExpression' ||
+      init.right.type === 'ConditionalExpression') &&
     init.left.type === 'LogicalExpression' && init.left.operator === '&&' &&
     init.left.left.type === 'ThisExpression' && init.left.right.type === 'MemberExpression' &&
     !init.left.right.computed && init.left.right.object.type === 'ThisExpression' &&
