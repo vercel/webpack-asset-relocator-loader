@@ -22,13 +22,13 @@ const outputDirs = {
   "a non-ascii": "ütf8"
 };
 
-function build (outputPath) {
+function build (outputPath, input = "input.js") {
   const compiler = webpack({
     experiments: {
       topLevelAwait: true,
       outputModule: true
     },
-    entry: path.join(testDir, "input.js"),
+    entry: path.join(testDir, input),
     optimization: { nodeEnv: false, minimize: false },
     mode: "production",
     target: "node14",
@@ -100,3 +100,11 @@ for (const [name, dirName] of Object.entries(outputDirs)) {
     expect(stdout.trim()).toBe("relocated");
   });
 }
+
+it("relocates assets resolved from a file URL directory", async () => {
+  const outputPath = path.join(tmpDir, "file URL");
+  await build(outputPath, "file-url.mjs");
+  expect(fs.existsSync(path.join(outputPath, "asset.txt"))).toBe(true);
+  const stdout = execFileSync(process.execPath, [path.join(outputPath, "index.mjs")], { encoding: "utf8" });
+  expect(stdout.trim()).toBe("relocated");
+});
