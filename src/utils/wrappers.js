@@ -4,12 +4,29 @@ function isUndefinedOrVoid (node) {
   return node.type === 'Identifier' && node.name === 'undefined' || node.type === 'UnaryExpression' && node.operator === 'void' && node.argument.type === 'Literal' && node.argument.value === 0;
 }
 
+// TypeScript downlevel helpers precede the UMD call, for example:
+// var __assign = (this && this.__assign) || function () { ... };
+function isTypeScriptHelper (statement) {
+  if (statement.type !== 'VariableDeclaration' || statement.kind !== 'var')
+    return false;
+  return statement.declarations.every(({ id, init }) =>
+    id.type === 'Identifier' && id.name.startsWith('__') &&
+    init && init.type === 'LogicalExpression' && init.operator === '||' &&
+    (init.right.type === 'FunctionExpression' || init.right.type === 'CallExpression' ||
+      init.right.type === 'ConditionalExpression') &&
+    init.left.type === 'LogicalExpression' && init.left.operator === '&&' &&
+    init.left.left.type === 'ThisExpression' && init.left.right.type === 'MemberExpression' &&
+    !init.left.right.computed && init.left.right.object.type === 'ThisExpression' &&
+    init.left.right.property.name === id.name);
+}
+
 // Wrapper detections for require extraction
 function handleWrappers (ast, scope, magicString) {
   let transformed = false;
 
   // UglifyJS will convert function wrappers into !function(){}
   let wrapper;
+  const last = ast.body[ast.body.length - 1];
   if (ast.body.length === 1 &&
       ast.body[0].type === 'ExpressionStatement' &&
       ast.body[0].expression.type === 'UnaryExpression' &&
@@ -18,12 +35,17 @@ function handleWrappers (ast, scope, magicString) {
       ast.body[0].expression.argument.callee.type === 'FunctionExpression' &&
       ast.body[0].expression.argument.arguments.length === 1)
     wrapper = ast.body[0].expression.argument;
-  else if (ast.body.length === 1 &&
-      ast.body[0].type === 'ExpressionStatement' &&
-      ast.body[0].expression.type === 'CallExpression' &&
-      ast.body[0].expression.callee.type === 'FunctionExpression' &&
-      ast.body[0].expression.arguments.length === 1)
-    wrapper = ast.body[0].expression;
+  else if (last && last.type === 'ExpressionStatement' &&
+      last.expression.type === 'CallExpression' &&
+      last.expression.callee.type === 'FunctionExpression' &&
+      last.expression.arguments.length === 1 &&
+      (ast.body.length === 1 ||
+        last.expression.arguments[0].type === 'FunctionExpression' &&
+        last.expression.arguments[0].params.length === 2 &&
+        last.expression.arguments[0].params[0].name === 'require' &&
+        last.expression.arguments[0].params[1].name === 'exports' &&
+        ast.body.slice(0, -1).every(isTypeScriptHelper)))
+    wrapper = last.expression;
   else if (ast.body.length === 1 &&
       ast.body[0].type === 'ExpressionStatement' &&
       ast.body[0].expression.type === 'AssgnmentExpression' &&
