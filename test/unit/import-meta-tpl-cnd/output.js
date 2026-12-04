@@ -54,7 +54,7 @@ const external_url_namespaceObject = require("url");
 
 
 
-console.log((0,external_fs_namespaceObject.readFileSync)((0,external_url_namespaceObject.fileURLToPath)(unknown ? __webpack_require__.ab + "asset1.txt" : __webpack_require__.ab + "asset2.txt")).toString());
+console.log((0,external_fs_namespaceObject.readFileSync)(unknown ? __webpack_require__.ab + "asset1.txt" : __webpack_require__.ab + "asset2.txt").toString());
 
 module.exports = __webpack_exports__;
 /******/ })()

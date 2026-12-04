@@ -192,6 +192,7 @@ const staticModules = Object.assign(Object.create(null), {
     default: fsSymbols,
     ...fsSymbols
   },
+  url: { fileURLToPath, default: { fileURLToPath } },
   process: {
     default: staticProcess,
     ...staticProcess
@@ -225,6 +226,7 @@ const staticModules = Object.assign(Object.create(null), {
   }
 });
 staticModules["node:path"] = staticModules.path;
+staticModules["node:url"] = staticModules.url;
 
 const globalBindings = {
   MONGOOSE_DRIVER_PATH: undefined,
