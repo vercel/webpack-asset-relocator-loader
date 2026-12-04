@@ -16,7 +16,7 @@ const conditionalToolPath = isHarmony ? __webpack_require__.ab + "tool.js" : __w
 
 module.exports = {
   name: "demo",
-  toolPath: __webpack_require__.ab + "tool.js",
+  toolPath,
   conditionalToolPath,
 };
 

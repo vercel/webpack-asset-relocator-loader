@@ -42,7 +42,7 @@ var version = packageJson.ffmpeg || packageJson.version;
 var url = packageJson.homepage;
 
 module.exports = {
-    path: __webpack_require__.ab + "ffmpeg.exe",
+    path: ffmpegPath,
     version: version,
     url: url
 };
