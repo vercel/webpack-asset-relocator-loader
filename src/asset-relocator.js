@@ -669,6 +669,22 @@ module.exports = async function (content, map) {
   // statically determinable leaves are tracked, and inlined when the
   // greatest parent statically known leaf computation corresponds to an asset path
   let staticChildNode, staticChildValue;
+  let branch;
+
+  function rememberBinding (arm, name, before) {
+    if (!arm.changes) arm.changes = new Map();
+    if (!arm.changes.has(name)) arm.changes.set(name, { before, other: before });
+  }
+
+  function assignBinding (name, value) {
+    if (branch) {
+      const before = knownBindings[name];
+      if (name === 'require' || (before ? before.shadowDepth || before.value === value : value === UNKNOWN))
+        return;
+      rememberBinding(branch, name, before);
+    }
+    setKnownBinding(name, value);
+  }
 
   // Express engine opt-out
   let definedExpressEngines = false;
@@ -692,6 +708,18 @@ module.exports = async function (content, map) {
 
   walk(ast, {
     enter (node, parent) {
+      if (parent && parent.type === 'IfStatement') {
+        if (node === parent.consequent)
+          branch = { node: parent, parent: branch };
+        else if (node === parent.alternate && branch.changes) {
+          // The consequent's assignments did not execute on this path.
+          for (const [name, change] of branch.changes) {
+            change.other = knownBindings[name];
+            if (change.before) knownBindings[name] = change.before;
+            else delete knownBindings[name];
+          }
+        }
+      }
       if (node.scope) {
         scope = node.scope;
         for (const id in node.scope.declarations) {
@@ -1073,10 +1101,12 @@ module.exports = async function (content, map) {
       }
       else if (node.type === 'AssignmentExpression' && !isLoop(parent)) {
         const computed = computePureStaticValue(node.right, false).result;
+        if (branch && node.left.type === 'Identifier' && !(computed && 'value' in computed))
+          assignBinding(node.left.name, UNKNOWN);
         if (computed && 'value' in computed) {
           // var known = ...
           if (node.left.type === 'Identifier') {
-            setKnownBinding(node.left.name, computed.value);
+            assignBinding(node.left.name, computed.value);
           }
           // var { known } = ...
           else if (node.left.type === 'ObjectPattern') {
@@ -1088,7 +1118,7 @@ module.exports = async function (content, map) {
                   computed.value === null ||
                   !(prop.key.name in computed.value))
                 continue;
-              setKnownBinding(prop.value.name, computed.value[prop.key.name]);
+              assignBinding(prop.value.name, computed.value[prop.key.name]);
             }
           }
           if (isAbsolutePathOrUrl(computed.value)) {
@@ -1183,6 +1213,20 @@ module.exports = async function (content, map) {
       }
     },
     leave (node, parent) {
+      if (branch && node === branch.node) {
+        if (branch.changes) {
+          for (const [name, change] of branch.changes) {
+            const current = knownBindings[name];
+            const a = change.other && change.other.value, b = current && current.value;
+            // A relocated path is only known after the if when both arms agree.
+            if (a !== b && (isAbsolutePathOrUrl(a) || isAbsolutePathOrUrl(b)))
+              delete knownBindings[name];
+            if (branch.parent && knownBindings[name] !== change.before)
+              rememberBinding(branch.parent, name, change.before);
+          }
+        }
+        branch = branch.parent;
+      }
       if (node.scope) {
         scope = scope.parent;
         for (const id in node.scope.declarations) {
