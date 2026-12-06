@@ -14,8 +14,12 @@ const plugins = [{
   }
 }];
 
-for (const unitTest of fs.readdirSync(`${__dirname}/unit`)) {
-  it(`should generate correct output for ${unitTest}`, async () => {
+const unitTests = fs.readdirSync(`${__dirname}/unit`).flatMap(unitTest =>
+  unitTest === 'asset-sharedlib-filter' ? [[unitTest, false], [unitTest, true]] : [[unitTest, false]]
+);
+
+for (const [unitTest, filterSharedlibs] of unitTests) {
+  it(`should generate correct output for ${unitTest}${filterSharedlibs ? ' with customEmit' : ''}`, async () => {
     // simple error test
     let shouldError = false;
     if (unitTest.endsWith('-err'))
@@ -32,6 +36,8 @@ for (const unitTest of fs.readdirSync(`${__dirname}/unit`)) {
     const inputFile = fs.readdirSync(testDir).find(file => file.includes("input"));
 
     const entry = `${testDir}/${inputFile}`;
+    const nativePackage = path.join(testDir, 'node_modules', 'mock-native');
+    const seenSharedlibs = [];
 
     const mfs = new MemoryFS();
     const compiler = webpack({
@@ -59,7 +65,14 @@ for (const unitTest of fs.readdirSync(`${__dirname}/unit`)) {
             options: {
               existingAssetNames: ['existing.txt'],
               filterAssetBase: path.resolve('test'),
-              customEmit: unitTest.startsWith('custom-emit') ? path => {
+              customEmit: filterSharedlibs ? (assetPath, context) => {
+                const relative = path.relative(nativePackage, assetPath);
+                if (relative.startsWith(`lib${path.sep}`) || relative.startsWith(`target${path.sep}`)) {
+                  seenSharedlibs.push(context);
+                  if (relative.startsWith(`target${path.sep}`))
+                    return false;
+                }
+              } : unitTest.startsWith('custom-emit') ? path => {
                 if (path === './b.js')
                   return '"./a.js"';
                 if (path === './test.json')
@@ -130,6 +143,27 @@ for (const unitTest of fs.readdirSync(`${__dirname}/unit`)) {
         const assetMeta = relocateLoader.getAssetMeta(asset, compiler.compilation);
         expect(assetMeta.permissions).toBeGreaterThan(0);
         expect(typeof assetMeta.path).toBe('string');
+      }
+    }
+
+    if (unitTest === 'asset-sharedlib-filter') {
+      const ext = process.platform === 'win32' ? 'dll' : 'so';
+      expect(mfs.readFileSync(`/lib/required.${ext}`, 'utf8').trim()).toBe('Required');
+      expect(mfs.existsSync(`/target/unused.${ext}`)).toBe(!filterSharedlibs);
+      if (process.platform === 'darwin') {
+        expect(mfs.existsSync('/lib/required.dylib')).toBe(true);
+        expect(mfs.existsSync('/target/unused.dylib')).toBe(!filterSharedlibs);
+      }
+      if (process.platform !== 'win32') {
+        const symlinks = relocateLoader.getSymlinks(compiler.compilation);
+        expect(symlinks['lib/required.so.1']).toBe('required.so');
+        expect(symlinks['target/unused.so.1']).toBe(filterSharedlibs ? undefined : 'unused.so');
+      }
+      if (filterSharedlibs) {
+        expect(seenSharedlibs).toEqual(expect.arrayContaining([
+          { id: path.join(nativePackage, 'index.js'), isRequire: false },
+          { id: path.join(nativePackage, 'mock.node'), isRequire: false }
+        ]));
       }
     }
   });
