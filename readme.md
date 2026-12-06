@@ -123,8 +123,11 @@ Node binary loading conventions cover the following triggers for binary relocati
 * `require('bindings')(...)`
 * `nbind.init(..)`
 * `node-pre-gyp` include patterns
+* `require('pkg-prebuilds/bindings')(__dirname, options)` (also `require('pkg-prebuilds')`)
 
 Any shared libraries loaded by these binaries will also be emitted as well.
+
+For `pkg-prebuilds`, a statically known base directory is relocated with its native `prebuilds` and `build/Debug` or `build/Release` candidates, including adjacent files. Their relative paths and the runtime choice of binding are preserved. `customEmit` can replace the base directory or exclude individual files; an individual replacement expression cannot replace a path computed by the runtime resolver.
 
 ### Node.js Compatibility Features
 
