@@ -159,6 +159,7 @@ const FS_FN = Symbol();
 const RESOLVE_FROM = Symbol();
 const BINDINGS = Symbol();
 const NODE_GYP_BUILD = Symbol();
+const PKG_PREBUILDS = Symbol();
 const fsSymbols = {
   access: FS_FN,
   accessSync: FS_FN,
@@ -213,6 +214,15 @@ const staticModules = Object.assign(Object.create(null), {
   '@mapbox/node-pre-gyp/lib/pre-binding.js': pregyp,
   'node-gyp-build': {
     default: NODE_GYP_BUILD
+  },
+  'pkg-prebuilds': {
+    default: PKG_PREBUILDS
+  },
+  'pkg-prebuilds/bindings': {
+    default: PKG_PREBUILDS
+  },
+  'pkg-prebuilds/bindings.js': {
+    default: PKG_PREBUILDS
   },
   'nbind': {
     init: NBIND_INIT,
@@ -477,7 +487,7 @@ module.exports = async function (content, map) {
     });
     return "__webpack_require__.ab + " + JSON.stringify(name).replace(/\\/g, '/');
   };
-  const emitAssetDirectory = (wildcardPath, wildcards) => {
+  const emitAssetDirectory = (wildcardPath, wildcards, selectedFiles) => {
     const wildcardIndex = wildcardPath.indexOf(WILDCARD);
     const dirIndex = wildcardIndex === -1 ? wildcardPath.length : wildcardPath.lastIndexOf(path.sep, wildcardIndex);
     const assetDirPath = wildcardPath.substr(0, dirIndex);
@@ -486,14 +496,14 @@ module.exports = async function (content, map) {
       return patternPath[index - 1] === path.sep ? '**/*' : '*/**/*';
     }) || '/**/*';
     if (options.debugLog)
-      console.log('Emitting directory ' + assetDirPath + wildcardPattern + ' for static use in module ' + id);
+      console.log('Emitting directory ' + assetDirPath + (selectedFiles ? ' (selected files)' : wildcardPattern) + ' for static use in module ' + id);
     const dirName = path.basename(assetDirPath);
 
     const name = assetState.assets[assetDirPath] || (assetState.assets[assetDirPath] = getUniqueAssetName(dirName, assetDirPath, assetState.assetNames, true));
     assetState.assets[assetDirPath] = name;
 
     // this used to be async but had to switch to support no emission for no detection
-    const files = glob.sync(assetDirPath + wildcardPattern, { mark: true, ignore: 'node_modules/**/*' }).filter(name =>
+    const files = (selectedFiles || glob.sync(assetDirPath + wildcardPattern, { mark: true, ignore: 'node_modules/**/*' })).filter(name =>
       !excludeAssetExtensions.has(path.extname(name)) &&
       !excludeAssetFiles.has(path.basename(name)) &&
       !name.endsWith('/')
@@ -553,6 +563,45 @@ module.exports = async function (content, map) {
       }
     }
     return "__webpack_require__.ab + " + JSON.stringify((name + firstPrefix).replace(/\\/g, '/')) + assetExpressions;
+  };
+
+  // pkg-prebuilds chooses a binary at runtime using paths relative to its base.
+  // Retain the native directories, not the rest of the package or a single
+  // build-host binding. Adjacent files can be pkg-prebuilds-copy extraFiles.
+  const emitPkgPrebuilds = basePath => {
+    const emitDirectory = validAssetEmission(basePath, true);
+    if (!emitDirectory || emitDirectory === emitAsset)
+      return;
+    if (emitDirectory !== emitAssetDirectory)
+      return emitDirectory(basePath);
+    const directories = new Set();
+    for (const pattern of ['prebuilds/*/node-napi-v*.node', 'build/Debug/*.node', 'build/Release/*.node']) {
+      for (const file of glob.sync(pattern, { cwd: basePath, nodir: true })) {
+        try {
+          if (statSync(path.join(basePath, file)).isFile())
+            directories.add(path.dirname(file).replace(/\\/g, '/'));
+        }
+        catch (e) {}
+      }
+    }
+    const files = [];
+    for (const directory of directories) {
+      for (const file of glob.sync('*', { cwd: path.join(basePath, directory), nodir: true })) {
+        const assetPath = basePath + '/' + directory + '/' + file;
+        if (options.customEmit) {
+          const customEmit = options.customEmit(path.join(basePath, directory, file), { id, isRequire: false });
+          if (customEmit === false)
+            continue;
+          // A per-file replacement expression cannot be substituted into a
+          // runtime lookup with a single base directory.
+          if (typeof customEmit === 'string')
+            return;
+        }
+        files.push(assetPath);
+      }
+    }
+    if (files.length)
+      return emitAssetDirectory(basePath, undefined, files);
   };
 
   let assetEmissionPromises = Promise.resolve();
@@ -984,6 +1033,19 @@ module.exports = async function (content, map) {
                 }
               }
             break;
+            case PKG_PREBUILDS:
+              if (node.arguments.length === 2) {
+                const arg = computePureStaticValue(node.arguments[0], false).result;
+                if (arg && typeof arg.value === 'string' && path.isAbsolute(arg.value)) {
+                  const relocated = emitPkgPrebuilds(path.resolve(arg.value));
+                  if (relocated) {
+                    magicString.overwrite(node.arguments[0].start, node.arguments[0].end, relocated);
+                    transformed = true;
+                    return this.skip();
+                  }
+                }
+              }
+            break;
             // resolveFrom(__dirname, ...) -> require.resolve(...)
             case RESOLVE_FROM:
               if (node.arguments.length === 2 && node.arguments[0].type === 'Identifier' &&
@@ -1228,7 +1290,7 @@ module.exports = async function (content, map) {
     this.callback(null, code, map);
   });
 
-  function validAssetEmission (assetPath) {
+  function validAssetEmission (assetPath, partialDirectory = false) {
     if (!assetPath)
       return;
     // do not emit own id
@@ -1241,11 +1303,13 @@ module.exports = async function (content, map) {
       wildcardSuffix = path.sep + WILDCARD;
     else if (assetPath.endsWith(WILDCARD))
       wildcardSuffix = WILDCARD;
+    // Do not emit whole directories implicitly. A known native lookup can
+    // select a subset of files without enabling whole-directory emission.
     // do not emit __dirname
-    if (!options.emitDirnameAll && (assetPath === dir + wildcardSuffix))
+    if (!partialDirectory && !options.emitDirnameAll && (assetPath === dir + wildcardSuffix))
       return;
     // do not emit cwd
-    if (!options.emitFilterAssetBaseAll && (assetPath === (options.filterAssetBase || cwd) + wildcardSuffix))
+    if (!partialDirectory && !options.emitFilterAssetBaseAll && (assetPath === (options.filterAssetBase || cwd) + wildcardSuffix))
       return;
     // do not emit node_modules
     if (assetPath.endsWith(path.sep + 'node_modules' + wildcardSuffix))
