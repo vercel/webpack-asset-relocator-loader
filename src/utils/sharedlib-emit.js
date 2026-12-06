@@ -16,11 +16,13 @@ switch (os.platform()) {
 }
 
 // helper for emitting the associated shared libraries when a binary is emitted
-module.exports = async function (pkgPath, assetState, assetBase, emitFile, debugLog) {
+module.exports = async function (pkgPath, assetState, assetBase, emitFile, shouldEmit, debugLog) {
   const files = await new Promise((resolve, reject) =>
     glob(pkgPath + sharedlibGlob, { ignore: 'node_modules/**/*' }, (err, files) => err ? reject(err) : resolve(files))
   );
   await Promise.all(files.map(async file => {
+    if (shouldEmit && !shouldEmit(file))
+      return;
     const [source, stats] = await Promise.all([
       new Promise((resolve, reject) =>
         fs.readFile(file, (err, source) => err ? reject(err) : resolve(source))

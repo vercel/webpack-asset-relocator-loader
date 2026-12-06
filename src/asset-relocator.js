@@ -387,13 +387,14 @@ module.exports = async function (content, map) {
 
   // injection to set __webpack_require__.ab
   const options = getOptions(this) || {};
+  const shouldEmitSharedlib = options.customEmit && (file => options.customEmit(file, { id, isRequire: false }) !== false);
 
   injectPathHook(this._compilation, options.outputAssetBase);
 
   if (id.endsWith('.node')) {
     const assetState = getAssetState(options, this._compilation);
     const pkgBase = getPackageBase(this.resourcePath) || dir;
-    await sharedlibEmit(pkgBase, assetState, assetBase(options.outputAssetBase), this.emitFile);
+    await sharedlibEmit(pkgBase, assetState, assetBase(options.outputAssetBase), this.emitFile, shouldEmitSharedlib);
 
     let name;
     if (!(name = assetState.assets[id]))
@@ -440,7 +441,7 @@ module.exports = async function (content, map) {
         outName = assetPath.substr(pkgBase.length + 1).replace(/\\/g, '/');
       // If the asset is a ".node" binary, then glob for possible shared
       // libraries that should also be included
-      const nextPromise = sharedlibEmit(pkgBase, assetState, assetBase(options.outputAssetBase), this.emitFile);
+      const nextPromise = sharedlibEmit(pkgBase, assetState, assetBase(options.outputAssetBase), this.emitFile, shouldEmitSharedlib);
       assetEmissionPromises = assetEmissionPromises.then(() => {
         return nextPromise;
       });
